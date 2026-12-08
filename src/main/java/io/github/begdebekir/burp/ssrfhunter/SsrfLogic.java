@@ -83,7 +83,28 @@ public final class SsrfLogic {
             new Internal("localhost SSH banner", "http://127.0.0.1:22/", Pattern.compile("SSH-\\d\\.\\d+-")),
             new Internal("localhost Redis", "http://127.0.0.1:6379/", Pattern.compile("-ERR (wrong number|unknown command)|-DENIED Redis")),
             new Internal("localhost Elasticsearch", "http://127.0.0.1:9200/", Pattern.compile("\"cluster_name\"\\s*:.*\"tagline\"\\s*:", Pattern.DOTALL)),
-            new Internal("Docker API", "http://127.0.0.1:2375/version", Pattern.compile("\"ApiVersion\"\\s*:.*\"KernelVersion\"", Pattern.DOTALL)));
+            new Internal("Docker API", "http://127.0.0.1:2375/version", Pattern.compile("\"ApiVersion\"\\s*:.*\"KernelVersion\"", Pattern.DOTALL)),
+            // Protocol smuggling: URL schemes that let the attacker speak raw TCP to internal services.
+            new Internal("Redis via gopher://", "gopher://127.0.0.1:6379/_INFO%0d%0aQUIT%0d%0a", Pattern.compile("redis_version:\\d")),
+            new Internal("Redis via dict://", "dict://127.0.0.1:6379/INFO", Pattern.compile("redis_version:\\d")),
+            new Internal("Memcached via gopher://", "gopher://127.0.0.1:11211/_stats%0d%0aquit%0d%0a", Pattern.compile("STAT (pid|uptime|curr_connections) \\d")));
+
+    /**
+     * Alternative spellings of an internal host that naive deny-lists ("169.254.169.254", "127.0.0.1", "localhost") miss but
+     * URL parsers and resolvers still map to the same address. [label, url] pairs; empty for hosts without known variants.
+     */
+    public static List<String[]> bypassVariants(String url) {
+        List<String[]> out = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = Pattern.compile("^([a-z]+://)(169\\.254\\.169\\.254|127\\.0\\.0\\.1)(:\\d+)?(/.*)?$").matcher(url);
+        if (!m.matches()) return out;
+        String scheme = m.group(1), port = m.group(3) == null ? "" : m.group(3), path = m.group(4) == null ? "/" : m.group(4);
+        String[][] hosts = m.group(2).startsWith("169")
+                ? new String[][]{{"IPv4-mapped IPv6", "[::ffff:a9fe:a9fe]"}, {"hex IP", "0xa9fea9fe"}, {"octal IP", "0251.0376.0251.0376"},
+                {"wildcard DNS (nip.io)", "169.254.169.254.nip.io"}, {"AWS internal name", "instance-data"}}
+                : new String[][]{{"short IPv4 (127.1)", "127.1"}, {"IPv6 loopback", "[::1]"}, {"0.0.0.0", "0"}, {"wildcard DNS (localtest.me)", "localtest.me"}};
+        for (String[] h : hosts) out.add(new String[]{h[0], scheme + h[1] + port + path});
+        return out;
+    }
 
     /** Does the response prove the internal fetch (signature present now, absent in the baseline)? */
     public static String internalHit(Internal t, String baselineBody, String body) {

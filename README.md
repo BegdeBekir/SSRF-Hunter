@@ -31,6 +31,9 @@ caused it. It also detects **open redirects** found along the way.
 - **Community-friendly**: a custom OAST domain (e.g. interactsh) can replace Collaborator.
 - Background poller every 15 s; works for scanner and manual tests.
 - **In-band SSRF without Collaborator** (new in 1.2): URL-like parameters are pointed at internal targets — AWS/Alibaba/DigitalOcean metadata (also as decimal IP), `file:///etc/passwd`, `win.ini`, Redis, Elasticsearch, Docker API, SSH — and the response is checked for each target's signature that the baseline does not contain.
+- **Protocol smuggling** (new in 1.3): `gopher://` and `dict://` payloads against local Redis and Memcached prove that the fetcher speaks raw TCP to internal services.
+- **Deny-list bypasses** (new in 1.3): when an internal address is blocked, its other spellings are tried — IPv4-mapped IPv6 (`[::ffff:a9fe:a9fe]`), hex / octal IPs, `127.1`, `[::1]`, `0`, wildcard DNS (`nip.io`, `localtest.me`) and `instance-data`. The issue says which spelling got through.
+- **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
 
 ## How it works
 
@@ -86,7 +89,7 @@ Every issue includes a full description, remediation advice and highlighted requ
 | Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
 | Burp Collaborator payloads | ✅ | custom OAST domain |
 
-Community users get every result in the extension's own table — use *Export CSV* to keep them.
+Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
 ## Building from source
 

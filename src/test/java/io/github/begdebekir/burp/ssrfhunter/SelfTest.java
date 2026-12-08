@@ -30,6 +30,16 @@ public class SelfTest {
         T.check("same-site redirect ignored", !SsrfLogic.redirectsTo("https://a.com/?u=x.oast.fun", "x.oast.fun"));
         T.eq("Referer header value", "http://h/", SsrfLogic.headerValue("Referer", "h"));
         T.eq("From header value", "root@h", SsrfLogic.headerValue("From", "h"));
+
+        var imds = SsrfLogic.bypassVariants("http://169.254.169.254/latest/meta-data/");
+        T.eq("5 IMDS bypass spellings", 5, imds.size());
+        T.check("IPv4-mapped IPv6 keeps the path", imds.get(0)[1].equals("http://[::ffff:a9fe:a9fe]/latest/meta-data/"));
+        var redis = SsrfLogic.bypassVariants("gopher://127.0.0.1:6379/_INFO");
+        T.check("loopback bypass keeps scheme and port", redis.get(0)[1].equals("gopher://127.1:6379/_INFO"));
+        T.check("no variants for file URLs", SsrfLogic.bypassVariants("file:///etc/passwd").isEmpty());
+        SsrfLogic.Internal gopher = SsrfLogic.INTERNAL.stream().filter(t -> t.label().startsWith("Redis via gopher")).findFirst().orElseThrow();
+        T.check("Redis INFO output is a gopher hit", SsrfLogic.internalHit(gopher, "<p>preview</p>", "# Server redis_version:7.2.4 redis_mode:standalone") != null);
+        T.check("no gopher hit when the baseline already shows it", SsrfLogic.internalHit(gopher, "redis_version:7", "redis_version:7") == null);
         T.done();
     }
 }

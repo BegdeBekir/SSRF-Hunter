@@ -108,9 +108,11 @@ public class SsrfHunterExtension implements BurpExtension {
         JButton pollNow = Ui.button("Poll now", e -> Workers.run(api, pool, this::poll));
         sent = new ResultsTable(api, new String[]{"#", "Time", "Injected into", "URL", "OAST host"},
                 new Class<?>[]{Integer.class, String.class, String.class, String.class, String.class});
+        sent.persistIn("sent");
         sent.setColumnWidths(40, 70, 200, 420, 300);
         hits = new ResultsTable(api, new String[]{"#", "Time", "Type", "From IP", "Injected into", "URL", "Detail"},
                 new Class<?>[]{Integer.class, String.class, String.class, String.class, String.class, String.class, String.class});
+        hits.persistIn("hits");
         hits.setColumnWidths(40, 70, 60, 120, 200, 380, 300);
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Interactions", hits);
@@ -317,19 +319,36 @@ public class SsrfHunterExtension implements BurpExtension {
         List<AuditIssue> out = new ArrayList<>();
         String baseline = Net.body(base);
         for (SsrfLogic.Internal t : SsrfLogic.INTERNAL) {
-            HttpRequestResponse rr = Net.send(http, build.apply(t.url()));
-            if (rr == null) continue;
-            String hit = SsrfLogic.internalHit(t, baseline, Net.body(rr));
-            if (hit == null) continue;
-            if (summary != null) summary.add(t.label());
-            AuditIssue issue = Issues.issue("Server-side request forgery (in-band: " + t.label() + ")",
-                    "Setting <b>" + Text.html(where) + "</b> to " + Issues.code(t.url()) + " made the server fetch it and return its content: "
-                            + Issues.code(Text.truncate(hit, 120)) + "<br>The response body of the internal resource is reflected to the attacker"
-                            + (t.url().startsWith("file:") ? " — arbitrary local files can be read." : " — internal services and cloud credentials are reachable."),
-                    FIX, BG, base, AuditIssueSeverity.HIGH, AuditIssueConfidence.CERTAIN, Issues.mark(rr, t.url(), hit));
-            out.add(issue);
-            hits.add(new Object[]{n2.incrementAndGet(), LocalTime.now().format(TIME), "IN-BAND", "-", where + " → " + t.label(),
-                    Text.truncate(rr.request().url(), 160), Text.truncate(hit, 80)}, ResultsTable.RED, "Attack", rr);
+            // The plain address first; if it is not fetched, the deny-list bypass spellings of the same host.
+            List<String[]> attempts = new ArrayList<>();
+            attempts.add(new String[]{null, t.url()});
+            attempts.addAll(SsrfLogic.bypassVariants(t.url()));
+            for (String[] a : attempts) {
+                String url = a[1];
+                HttpRequestResponse rr = Net.send(http, build.apply(url));
+                if (rr == null) continue;
+                String hit = SsrfLogic.internalHit(t, baseline, Net.body(rr));
+                if (hit == null) continue;
+                String label = t.label() + (a[0] == null ? "" : ", filter bypass: " + a[0]);
+                if (summary != null) summary.add(label);
+                boolean smuggling = url.startsWith("gopher:") || url.startsWith("dict:");
+                AuditIssue issue = Issues.issue("Server-side request forgery (in-band: " + label + ")",
+                        "Setting <b>" + Text.html(where) + "</b> to " + Issues.code(url) + " made the server fetch it and return its content: "
+                                + Issues.code(Text.truncate(hit, 120)) + "<br>The response body of the internal resource is reflected to the attacker"
+                                + (url.startsWith("file:") ? " — arbitrary local files can be read."
+                                : smuggling ? " — the fetcher speaks <b>raw TCP</b> through the " + Issues.code(url.substring(0, url.indexOf(':'))) + " scheme, so internal "
+                                + "services such as Redis or Memcached can be sent arbitrary commands (often remote code execution)."
+                                : " — internal services and cloud credentials are reachable.")
+                                + (a[0] == null ? "" : "<br>The plain address " + Issues.code(t.url()) + " was not fetched, but the alternative spelling (<b>"
+                                + Text.html(a[0]) + "</b>) was: the application relies on a deny-list that does not normalise hosts."),
+                        FIX + (a[0] == null ? "" : " Resolve the host and check the resulting IP address (after redirects) instead of matching strings.")
+                                + (smuggling ? " Allow only the http and https schemes." : ""),
+                        BG, base, AuditIssueSeverity.HIGH, AuditIssueConfidence.CERTAIN, Issues.mark(rr, url, hit));
+                out.add(issue);
+                hits.add(new Object[]{n2.incrementAndGet(), LocalTime.now().format(TIME), "IN-BAND", "-", where + " → " + label,
+                        Text.truncate(rr.request().url(), 160), Text.truncate(hit, 80)}, ResultsTable.RED, "Attack", rr);
+                break;
+            }
         }
         return out;
     }
