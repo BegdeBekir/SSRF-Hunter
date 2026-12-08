@@ -35,6 +35,14 @@ caused it. It also detects **open redirects** found along the way.
 - **Deny-list bypasses** (new in 1.3): when an internal address is blocked, its other spellings are tried — IPv4-mapped IPv6 (`[::ffff:a9fe:a9fe]`), hex / octal IPs, `127.1`, `[::1]`, `0`, wildcard DNS (`nip.io`, `localtest.me`) and `instance-data`. The issue says which spelling got through.
 - **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
 
+## Compared with similar extensions
+
+Collaborator Everywhere adds Collaborator payloads to headers. SSRF Hunter targets SSRF itself:
+
+- **Parameter-aware payloads**: only URL-like values are replaced, in the same shape as the original (full URL, bare host, `//host`, encoded).
+- **Per-payload correlation** — every interaction tells you which request and parameter triggered it, even when it arrives late.
+- **In-band checks without Collaborator**: cloud metadata, internal services, `gopher://` / `dict://` protocol smuggling and deny-list bypass spellings.
+
 ## How it works
 
 Every payload host is `<unique-id>.<collaborator-domain>`. The poller fetches interactions for all pending ids and upgrades
@@ -90,6 +98,14 @@ Every issue includes a full description, remediation advice and highlighted requ
 | Burp Collaborator payloads | ✅ | custom OAST domain |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
+
+## Security and performance
+
+- **Burp networking only**: every request goes through Burp (upstream proxies, session handling rules and scope apply).
+- **No work on Burp's UI or HTTP threads**: network activity runs in background workers that stop when the extension is unloaded.
+- **Large projects**: evidence is kept in Burp temporary files, site-map walks are limited to the target scope.
+- **Hostile targets**: values from HTTP traffic are never rendered as HTML in the extension's UI, issues or reports.
+- **Offline**: no online service is needed; everything ships in the JAR.
 
 ## Building from source
 
@@ -147,7 +163,7 @@ build.sh / build.ps1                         one-command build without Maven
 | [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
 | [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
 | [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| [GraphQL-Raider](https://github.com/BegdeBekir/GraphQL-Raider) | GraphQL security testing & schema explorer |
+| [GraphQL-Auditor](https://github.com/BegdeBekir/GraphQL-Auditor) | GraphQL security testing & schema explorer |
 | [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
 | [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |

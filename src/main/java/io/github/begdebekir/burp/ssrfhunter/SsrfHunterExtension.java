@@ -61,7 +61,14 @@ public class SsrfHunterExtension implements BurpExtension {
     private ScheduledExecutorService poller;
     private volatile CollaboratorClient client;
     private volatile String collabError;
-    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    /** Payloads still waiting for an interaction; oldest dropped past MAX_PENDING (messages are kept in temp files). */
+    private static final int MAX_PENDING = 20000;
+    private final Map<String, Pending> pending = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Pending> e) {
+            return size() > MAX_PENDING;
+        }
+    });
     private ResultsTable sent;
     private ResultsTable hits;
     private JTextField customDomain;
@@ -153,11 +160,20 @@ public class SsrfHunterExtension implements BurpExtension {
     }
 
     private Pending track(Pending p, HttpRequestResponse attack) {
-        Pending full = new Pending(p.id(), p.host(), p.where(), p.base(), attack, p.reported());
+        Pending full = new Pending(p.id(), p.host(), p.where(), onDisk(p.base()), onDisk(attack), p.reported());
         pending.put(p.id(), full);
         sent.add(new Object[]{n1.incrementAndGet(), LocalTime.now().format(TIME), p.where(), Text.truncate(p.base().request().url(), 160), p.host()},
                 null, "Attack", attack);
         return full;
+    }
+
+    private static HttpRequestResponse onDisk(HttpRequestResponse rr) {
+        if (rr == null) return null;
+        try {
+            return rr.copyToTempFile();
+        } catch (Throwable t) {
+            return rr;
+        }
     }
 
     // -------------------------------------------------------------- polling
@@ -373,7 +389,7 @@ public class SsrfHunterExtension implements BurpExtension {
     }
 
     private void noOast() {
-        Ui.later(() -> JOptionPane.showMessageDialog(null,
+        Ui.later(() -> JOptionPane.showMessageDialog(Ui.frame(api),
                 "Burp Collaborator is not available (" + collabError + ").\nSet a custom OAST domain in the SSRF Hunter tab.", NAME, JOptionPane.WARNING_MESSAGE));
     }
 
