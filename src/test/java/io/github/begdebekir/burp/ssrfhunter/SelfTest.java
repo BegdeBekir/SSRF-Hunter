@@ -1,6 +1,6 @@
-package com.begdebekir.burp.ssrfhunter;
+package io.github.begdebekir.burp.ssrfhunter;
 
-import com.begdebekir.burp.test.T;
+import io.github.begdebekir.burp.test.T;
 
 public class SelfTest {
     public static void main(String[] args) {
