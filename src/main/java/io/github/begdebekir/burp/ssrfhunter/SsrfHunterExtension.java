@@ -234,6 +234,8 @@ public class SsrfHunterExtension implements BurpExtension {
             String loc = rr.response().headerValue("Location");
             if (SsrfLogic.redirectsTo(loc, p.host())) issues.add(openRedirect(base, rr, ip.name(), loc, p.host()));
             issues.addAll(pollFor(full, 2));
+            if (SsrfLogic.candidate(ip.name(), value))
+                issues.addAll(probeInternal(base, "parameter " + ip.name(), v -> ip.buildHttpRequestWithPayload(ByteArray.byteArray(v)), http, null));
             return AuditResult.auditResult(issues);
         }
 
@@ -307,6 +309,50 @@ public class SsrfHunterExtension implements BurpExtension {
         api.logging().logToOutput("SSRF Hunter: " + count + " payloads sent for " + req.url());
     }
 
+    /**
+     * In-band SSRF: point the parameter at internal targets (cloud metadata, local files, local services) and look for their
+     * unmistakable content in the response. Needs no Collaborator, so it also works in Community and on egress-filtered networks.
+     */
+    List<AuditIssue> probeInternal(HttpRequestResponse base, String where, java.util.function.Function<String, HttpRequest> build, Http http, List<String> summary) {
+        List<AuditIssue> out = new ArrayList<>();
+        String baseline = Net.body(base);
+        for (SsrfLogic.Internal t : SsrfLogic.INTERNAL) {
+            HttpRequestResponse rr = Net.send(http, build.apply(t.url()));
+            if (rr == null) continue;
+            String hit = SsrfLogic.internalHit(t, baseline, Net.body(rr));
+            if (hit == null) continue;
+            if (summary != null) summary.add(t.label());
+            AuditIssue issue = Issues.issue("Server-side request forgery (in-band: " + t.label() + ")",
+                    "Setting <b>" + Text.html(where) + "</b> to " + Issues.code(t.url()) + " made the server fetch it and return its content: "
+                            + Issues.code(Text.truncate(hit, 120)) + "<br>The response body of the internal resource is reflected to the attacker"
+                            + (t.url().startsWith("file:") ? " — arbitrary local files can be read." : " — internal services and cloud credentials are reachable."),
+                    FIX, BG, base, AuditIssueSeverity.HIGH, AuditIssueConfidence.CERTAIN, Issues.mark(rr, t.url(), hit));
+            out.add(issue);
+            hits.add(new Object[]{n2.incrementAndGet(), LocalTime.now().format(TIME), "IN-BAND", "-", where + " → " + t.label(),
+                    Text.truncate(rr.request().url(), 160), Text.truncate(hit, 80)}, ResultsTable.RED, "Attack", rr);
+        }
+        return out;
+    }
+
+    void testInternal(HttpRequestResponse base, boolean all) {
+        HttpRequest req = base.request();
+        List<String> found = new ArrayList<>();
+        int params = 0;
+        for (ParsedHttpParameter param : Net.injectable(req, false)) {
+            if (!all && !SsrfLogic.candidate(param.name(), param.value())) continue;
+            params++;
+            for (AuditIssue i : probeInternal(base, "parameter " + param.name(), v -> Net.withParamValue(req, param, v), api.http(), found)) {
+                try {
+                    api.siteMap().add(i);
+                } catch (Exception ignored) {
+                    // Community edition
+                }
+            }
+        }
+        api.logging().logToOutput("SSRF Hunter: in-band probes on " + params + " parameter(s) of " + req.url() + " → "
+                + (found.isEmpty() ? "nothing returned" : String.join(", ", found)));
+    }
+
     private void noOast() {
         Ui.later(() -> JOptionPane.showMessageDialog(null,
                 "Burp Collaborator is not available (" + collabError + ").\nSet a custom OAST domain in the SSRF Hunter tab.", NAME, JOptionPane.WARNING_MESSAGE));
@@ -321,6 +367,8 @@ public class SsrfHunterExtension implements BurpExtension {
             Map<String, Runnable> actions = new LinkedHashMap<>();
             actions.put("SSRF Hunter: inject into URL-like parameters", () -> sel.forEach(rr -> Workers.run(api, pool, () -> testParams(rr, false))));
             actions.put("SSRF Hunter: inject into ALL parameters", () -> sel.forEach(rr -> Workers.run(api, pool, () -> testParams(rr, true))));
+            actions.put("SSRF Hunter: probe internal targets in URL-like parameters (in-band, no Collaborator)",
+                    () -> sel.forEach(rr -> Workers.run(api, pool, () -> testInternal(rr, false))));
             actions.put("SSRF Hunter: inject into headers (" + SsrfLogic.HEADERS.length + ")",
                     () -> sel.forEach(rr -> Workers.run(api, pool, () -> testHeaders(rr, api.http()))));
             List<Component> items = new ArrayList<>();

@@ -70,6 +70,30 @@ public final class SsrfLogic {
         return l.startsWith("http://" + h) || l.startsWith("https://" + h) || l.startsWith("//" + h) || l.equals(h) || l.startsWith(h + "/");
     }
 
+    /** An internal target whose content has an unmistakable signature when the server fetches it and returns the body. */
+    public record Internal(String label, String url, Pattern signature) {}
+
+    public static final List<Internal> INTERNAL = List.of(
+            new Internal("AWS metadata (IMDSv1)", "http://169.254.169.254/latest/meta-data/", Pattern.compile("(?m)^(ami-id|instance-id|iam/|hostname|local-ipv4)\\b")),
+            new Internal("AWS metadata (decimal IP)", "http://2852039166/latest/meta-data/", Pattern.compile("(?m)^(ami-id|instance-id|iam/|hostname|local-ipv4)\\b")),
+            new Internal("Alibaba / OpenStack metadata", "http://100.100.100.200/latest/meta-data/", Pattern.compile("(?m)^(instance-id|image-id|hostname|zone-id)\\b")),
+            new Internal("DigitalOcean metadata", "http://169.254.169.254/metadata/v1.json", Pattern.compile("\"droplet_id\"\\s*:")),
+            new Internal("local file /etc/passwd", "file:///etc/passwd", Pattern.compile("root:[x*!]?:0:0:")),
+            new Internal("local file win.ini", "file:///c:/windows/win.ini", Pattern.compile("(?i)\\[(fonts|extensions|mci extensions)\\]")),
+            new Internal("localhost SSH banner", "http://127.0.0.1:22/", Pattern.compile("SSH-\\d\\.\\d+-")),
+            new Internal("localhost Redis", "http://127.0.0.1:6379/", Pattern.compile("-ERR (wrong number|unknown command)|-DENIED Redis")),
+            new Internal("localhost Elasticsearch", "http://127.0.0.1:9200/", Pattern.compile("\"cluster_name\"\\s*:.*\"tagline\"\\s*:", Pattern.DOTALL)),
+            new Internal("Docker API", "http://127.0.0.1:2375/version", Pattern.compile("\"ApiVersion\"\\s*:.*\"KernelVersion\"", Pattern.DOTALL)));
+
+    /** Does the response prove the internal fetch (signature present now, absent in the baseline)? */
+    public static String internalHit(Internal t, String baselineBody, String body) {
+        if (body == null) return null;
+        java.util.regex.Matcher m = t.signature().matcher(body);
+        if (!m.find()) return null;
+        if (baselineBody != null && t.signature().matcher(baselineBody).find()) return null;
+        return m.group();
+    }
+
     static String decode(String v) {
         try {
             return URLDecoder.decode(v == null ? "" : v, StandardCharsets.UTF_8);

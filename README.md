@@ -30,6 +30,7 @@ caused it. It also detects **open redirects** found along the way.
 - **Open redirect** detection when the injected URL is echoed in `Location`.
 - **Community-friendly**: a custom OAST domain (e.g. interactsh) can replace Collaborator.
 - Background poller every 15 s; works for scanner and manual tests.
+- **In-band SSRF without Collaborator** (new in 1.2): URL-like parameters are pointed at internal targets — AWS/Alibaba/DigitalOcean metadata (also as decimal IP), `file:///etc/passwd`, `win.ini`, Redis, Elasticsearch, Docker API, SSH — and the response is checked for each target's signature that the baseline does not contain.
 
 ## How it works
 
@@ -72,6 +73,7 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | Server-side request forgery (out-of-band, *where*) | High |
 | External service interaction (DNS, *where*) | Medium |
 | Open redirect (*param*) | Low |
+| Server-side request forgery (in-band: …) | High |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
