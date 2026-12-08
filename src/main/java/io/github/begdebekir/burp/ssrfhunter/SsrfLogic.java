@@ -45,6 +45,22 @@ public final class SsrfLogic {
         return out;
     }
 
+    /**
+     * HTML that a server-side renderer (PDF generator, headless browser, link preview, HTML e-mail, Markdown) loads: image,
+     * stylesheet, iframe and Markdown image references to the OAST host. The quote and bracket first close a surrounding attribute.
+     */
+    public static String rendererPayload(String host) {
+        return "\"'><img src=\"http://" + host + "/img\"><link rel=\"stylesheet\" href=\"http://" + host + "/css\">"
+                + "<iframe src=\"http://" + host + "/frame\"></iframe>![x](http://" + host + "/md)";
+    }
+
+    /** Free-text parameters (names, titles, comments, bodies) that may end up in a rendered document. */
+    public static boolean textual(String name, String rawValue) {
+        String v = decode(rawValue == null ? "" : rawValue).trim();
+        if (candidate(name, rawValue)) return false;
+        return !v.matches("(?i)-?\\d+(\\.\\d+)?|true|false|null|[0-9a-f-]{32,36}");
+    }
+
     /** Value used when only one request per insertion point is wanted. */
     public static String primary(String rawValue, String host) {
         return shape(rawValue) == Shape.HOST ? host : "http://" + host + "/";

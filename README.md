@@ -33,6 +33,7 @@ caused it. It also detects **open redirects** found along the way.
 - **In-band SSRF without Collaborator** (new in 1.2): URL-like parameters are pointed at internal targets — AWS/Alibaba/DigitalOcean metadata (also as decimal IP), `file:///etc/passwd`, `win.ini`, Redis, Elasticsearch, Docker API, SSH — and the response is checked for each target's signature that the baseline does not contain.
 - **Protocol smuggling** (new in 1.3): `gopher://` and `dict://` payloads against local Redis and Memcached prove that the fetcher speaks raw TCP to internal services.
 - **Deny-list bypasses** (new in 1.3): when an internal address is blocked, its other spellings are tried — IPv4-mapped IPv6 (`[::ffff:a9fe:a9fe]`), hex / octal IPs, `127.1`, `[::1]`, `0`, wildcard DNS (`nip.io`, `localtest.me`) and `instance-data`. The issue says which spelling got through.
+- **HTML renderer SSRF** (new in 1.4): free-text parameters (titles, comments, addresses, invoice notes — not numbers, booleans or ids) receive `"'><img src>`, `<link href>`, `<iframe src>` and a Markdown image, each pointing at its own Collaborator host. This catches **PDF generators, headless browsers, link previews and HTML e-mail** that fetch resources server-side; the issue explains how to read internal URLs and files through the renderer.
 - **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
 
 ## Compared with similar extensions
@@ -42,6 +43,7 @@ Collaborator Everywhere adds Collaborator payloads to headers. SSRF Hunter targe
 - **Parameter-aware payloads**: only URL-like values are replaced, in the same shape as the original (full URL, bare host, `//host`, encoded).
 - **Per-payload correlation** — every interaction tells you which request and parameter triggered it, even when it arrives late.
 - **In-band checks without Collaborator**: cloud metadata, internal services, `gopher://` / `dict://` protocol smuggling and deny-list bypass spellings.
+- **HTML renderer SSRF**: HTML payloads in free-text parameters catch PDF generators and headless browsers.
 
 ## How it works
 
@@ -64,7 +66,7 @@ a finding from DNS (level 1) to HTTP (level 2) when a later interaction arrives,
 
 ## Usage
 
-- Right-click a request → **SSRF Hunter: inject into URL-like parameters** / **ALL parameters** / **headers**.
+- Right-click a request → **SSRF Hunter: inject into URL-like parameters** / **ALL parameters** / **headers** / **inject HTML into text parameters (PDF / headless-browser renderers)**.
 - Or run an active scan: parameters are tested per insertion point and headers once per host.
 - Watch the **Interactions** table — each row links the callback to the sent request.
 
@@ -74,6 +76,7 @@ a finding from DNS (level 1) to HTTP (level 2) when a later interaction arrives,
 |---|---|
 | Custom OAST domain | Use your own interaction server instead of Collaborator (no automatic polling) |
 | Active scan: only URL-like parameters | Limit scanner noise to likely sinks |
+| HTML into text parameters | Renderer payloads for free-text parameters in the active scan (default on) |
 
 Settings are stored with Burp's extension preferences and survive restarts.
 
@@ -85,6 +88,7 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | External service interaction (DNS, *where*) | Medium |
 | Open redirect (*param*) | Low |
 | Server-side request forgery (in-band: …) | High |
+| Server-side request forgery via HTML renderer (*param*) | High (HTTP) / Medium (DNS) |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -92,9 +96,9 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| SSRF Hunter tab, context menu, results table | ✅ | ✅ |
-| Automatic (Proxy-driven) analysis | ✅ | ✅ |
-| Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
+| SSRF Hunter tab and context-menu actions | ✅ | ✅ |
+| Active scan check (Collaborator, in-band and renderer payloads per insertion point) | ✅ | — |
+| Issues in the Dashboard / Target tab | ✅ | — |
 | Burp Collaborator payloads | ✅ | custom OAST domain |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).

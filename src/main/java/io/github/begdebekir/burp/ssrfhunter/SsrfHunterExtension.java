@@ -73,6 +73,7 @@ public class SsrfHunterExtension implements BurpExtension {
     private ResultsTable hits;
     private JTextField customDomain;
     private JCheckBox onlyCandidates;
+    private JCheckBox renderers;
     private JLabel status;
     private final AtomicInteger n1 = new AtomicInteger();
     private final AtomicInteger n2 = new AtomicInteger();
@@ -108,6 +109,8 @@ public class SsrfHunterExtension implements BurpExtension {
     private JComponent buildUi() {
         customDomain = new JTextField(Ui.pref(api, "ssrf.domain", ""), 28);
         onlyCandidates = new JCheckBox("Active scan: only URL-like parameters", Ui.prefBool(api, "ssrf.only", true));
+        renderers = new JCheckBox("Active scan: HTML into text parameters (PDF / headless renderers)", Ui.prefBool(api, "ssrf.renderers", true));
+        renderers.addActionListener(e -> Ui.savePrefBool(api, "ssrf.renderers", renderers.isSelected()));
         onlyCandidates.addActionListener(e -> Ui.savePrefBool(api, "ssrf.only", onlyCandidates.isSelected()));
         status = new JLabel(client != null ? "Burp Collaborator: ready (polling every 15 s)"
                 : "<html><font color='#d08000'>Burp Collaborator not available</font> — set your own OAST domain (interactsh, etc.) and watch it for hits.</html>");
@@ -129,7 +132,7 @@ public class SsrfHunterExtension implements BurpExtension {
                 "Right-click a request → <b>SSRF Hunter</b> to inject out-of-band payloads into URL-like parameters, every parameter, or headers. "
                         + "Interactions (DNS/HTTP/SMTP) arriving later are matched back to the exact request and reported as issues."), BorderLayout.NORTH);
         top.add(Ui.stack(Ui.row(new JLabel("Custom OAST domain (optional, overrides Collaborator):"), customDomain, save, pollNow),
-                Ui.row(onlyCandidates, status)), BorderLayout.SOUTH);
+                Ui.row(onlyCandidates, renderers, status)), BorderLayout.SOUTH);
         JPanel root = new JPanel(new BorderLayout());
         root.add(top, BorderLayout.NORTH);
         root.add(tabs, BorderLayout.CENTER);
@@ -221,6 +224,11 @@ public class SsrfHunterExtension implements BurpExtension {
         AuditIssue issue = Issues.issue(http ? "Server-side request forgery (out-of-band, " + p.where() + ")" : "External service interaction (DNS, " + p.where() + ")",
                 "The payload host " + Issues.code(p.host()) + " was injected into <b>" + Text.html(p.where()) + "</b> and the server made a <b>"
                         + i.type().name() + "</b> interaction with it from " + Issues.code(i.clientIp().getHostAddress()) + " at " + i.timeStamp() + ".<br>"
+                        + (p.where().contains("HTML renderer") ? (http
+                        ? "The value was rendered as HTML on the server (PDF generator, headless browser, link preview or HTML e-mail), which loaded a resource from the payload host. "
+                        + "Point <code>&lt;iframe src&gt;</code> or <code>&lt;link href&gt;</code> at internal URLs, <code>http://169.254.169.254/latest/meta-data/</code> or <code>file:///etc/passwd</code> "
+                        + "and read the result in the generated document; JavaScript in the renderer can exfiltrate it. "
+                        : "The payload host was resolved after the value was rendered as HTML on the server. ") : "")
                         + (http ? "The application fetches attacker-controlled URLs. Try internal targets such as <code>http://169.254.169.254/latest/meta-data/</code>, <code>http://localhost:port/</code> and other schemes."
                         : "Only DNS was observed: the host name is resolved (maybe by a firewall or a later processing step). Test whether HTTP to internal hosts is possible."),
                 FIX, BG, p.base(), http ? AuditIssueSeverity.HIGH : AuditIssueSeverity.MEDIUM,
@@ -242,7 +250,14 @@ public class SsrfHunterExtension implements BurpExtension {
         public AuditResult doCheck(HttpRequestResponse base, AuditInsertionPoint ip, Http http) {
             List<AuditIssue> issues = new ArrayList<>();
             String value = ip.baseValue();
-            if (onlyCandidates != null && onlyCandidates.isSelected() && !SsrfLogic.candidate(ip.name(), value)) return AuditResult.auditResult();
+            if (!SsrfLogic.candidate(ip.name(), value) && (renderers == null || renderers.isSelected()) && SsrfLogic.textual(ip.name(), value)) {
+                Pending rp = newPayload("parameter " + ip.name() + " (HTML renderer)", base);
+                if (rp != null) {
+                    HttpRequestResponse rr = Net.send(http, ip.buildHttpRequestWithPayload(ByteArray.byteArray(SsrfLogic.rendererPayload(rp.host()))));
+                    if (rr != null) issues.addAll(pollFor(track(rp, rr), 2));
+                }
+            }
+            if (onlyCandidates != null && onlyCandidates.isSelected() && !SsrfLogic.candidate(ip.name(), value)) return AuditResult.auditResult(issues);
             Pending p = newPayload("parameter " + ip.name(), base);
             if (p == null) return AuditResult.auditResult();
             String payload = SsrfLogic.primary(value, p.host());
@@ -295,6 +310,25 @@ public class SsrfHunterExtension implements BurpExtension {
             HttpRequestResponse rr = Net.send(http, Net.setHeader(req, h, SsrfLogic.headerValue(h, p.host())));
             if (rr != null) track(p, rr);
         }
+    }
+
+    /** Free-text parameters get HTML that server-side renderers load (img / link / iframe / Markdown image). */
+    void testRenderers(HttpRequestResponse base) {
+        HttpRequest req = base.request();
+        int count = 0;
+        for (ParsedHttpParameter param : Net.injectable(req, false)) {
+            if (!SsrfLogic.textual(param.name(), param.value())) continue;
+            Pending p = newPayload("parameter " + param.name() + " (HTML renderer)", base);
+            if (p == null) {
+                noOast();
+                return;
+            }
+            HttpRequestResponse rr = Net.send(api, Net.withParamValue(req, param, SsrfLogic.rendererPayload(p.host())));
+            if (rr == null) continue;
+            track(p, rr);
+            count++;
+        }
+        api.logging().logToOutput("SSRF Hunter: " + count + " HTML renderer payloads sent for " + req.url());
     }
 
     void testParams(HttpRequestResponse base, boolean all) {
@@ -402,6 +436,8 @@ public class SsrfHunterExtension implements BurpExtension {
             Map<String, Runnable> actions = new LinkedHashMap<>();
             actions.put("SSRF Hunter: inject into URL-like parameters", () -> sel.forEach(rr -> Workers.run(api, pool, () -> testParams(rr, false))));
             actions.put("SSRF Hunter: inject into ALL parameters", () -> sel.forEach(rr -> Workers.run(api, pool, () -> testParams(rr, true))));
+            actions.put("SSRF Hunter: inject HTML into text parameters (PDF / headless-browser renderers)",
+                    () -> sel.forEach(rr -> Workers.run(api, pool, () -> testRenderers(rr))));
             actions.put("SSRF Hunter: probe internal targets in URL-like parameters (in-band, no Collaborator)",
                     () -> sel.forEach(rr -> Workers.run(api, pool, () -> testInternal(rr, false))));
             actions.put("SSRF Hunter: inject into headers (" + SsrfLogic.HEADERS.length + ")",
