@@ -1,11 +1,11 @@
 <div align="center">
 
-# SSRF-Hunter
+# SSRF-Pivot
 
-**Out-of-band SSRF hunter powered by Burp Collaborator — parameters, headers and open redirects.**
+**Post-detection SSRF impact assessment: an evidence-backed map of what a confirmed fetch parameter can reach and how its URL filter behaves.**
 
-[![build](https://github.com/BegdeBekir/SSRF-Hunter/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/SSRF-Hunter/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/BegdeBekir/SSRF-Hunter?label=release&color=orange)](https://github.com/BegdeBekir/SSRF-Hunter/releases/latest)
+[![build](https://github.com/BegdeBekir/SSRF-Pivot/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/SSRF-Pivot/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/BegdeBekir/SSRF-Pivot?label=release&color=orange)](https://github.com/BegdeBekir/SSRF-Pivot/releases/latest)
 ![Burp Suite](https://img.shields.io/badge/Burp%20Suite-Montoya%20API-FF6633)
 ![Java](https://img.shields.io/badge/Java-17%2B-007396)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -16,48 +16,59 @@
 
 ---
 
-SSRF Hunter injects **Burp Collaborator** (or your own OAST domain) payloads into URL-like parameters, all parameters
-and 20+ headers, then polls for **DNS and HTTP interactions** and ties every callback back to the exact request and parameter that
-caused it. It also detects **open redirects** found along the way.
+SSRF-Pivot starts where SSRF detection stops. For one fetch parameter that you already know or suspect is
+vulnerable, it **proves the outbound fetch** with Burp Collaborator, **learns how the application reports** a successful
+fetch, a refused connection and an unresolvable host, and then builds a **reachability map** of internal targets
+(loopback services, the cloud instance-metadata address, RFC 1918 gateways and your own internal host names): each one
+**REACHABLE / CLOSED / FILTERED / UNKNOWN**, with the request and response as evidence. For every address the
+application's URL filter refuses, it checks whether **equivalent spellings of the same address** (decimal, hex, octal,
+short form, IPv4-mapped IPv6, and optionally a redirect through your own redirector) are treated differently.
 
 ## Features
 
-- **Smart candidate selection**: values that look like URLs/hosts and parameter names like `url`, `uri`, `dest`, `redirect`, `callback`, `webhook`, `feed`, `image`, `proxy` … (file names like `report.pdf` are ignored).
-- **Payload shapes** matching the original value: full URL, bare host, `//host`, URL-encoded, `@`-confusion variants.
-- **Header injection**: `Referer`, `X-Forwarded-Host`, `X-Forwarded-For`, `True-Client-IP`, `Contact`, `From`, `X-Wap-Profile`, `Forwarded` and more.
-- **Interaction correlation**: each payload has its own Collaborator id → the table shows *which request / which parameter* triggered *which* DNS or HTTP interaction, with the raw interaction.
-- **Severity by interaction type**: DNS only → External service interaction; HTTP → **SSRF**.
-- **Open redirect** detection when the injected URL is echoed in `Location`.
-- **Community-friendly**: a custom OAST domain (e.g. interactsh) can replace Collaborator.
-- Background poller every 15 s; works for scanner and manual tests.
-- **In-band SSRF without Collaborator** (new in 1.2): URL-like parameters are pointed at internal targets — AWS/Alibaba/DigitalOcean metadata (also as decimal IP), `file:///etc/passwd`, `win.ini`, Redis, Elasticsearch, Docker API, SSH — and the response is checked for each target's signature that the baseline does not contain.
-- **Protocol smuggling** (new in 1.3): `gopher://` and `dict://` payloads against local Redis and Memcached prove that the fetcher speaks raw TCP to internal services.
-- **Deny-list bypasses** (new in 1.3): when an internal address is blocked, its other spellings are tried — IPv4-mapped IPv6 (`[::ffff:a9fe:a9fe]`), hex / octal IPs, `127.1`, `[::1]`, `0`, wildcard DNS (`nip.io`, `localtest.me`) and `instance-data`. The issue says which spelling got through.
-- **HTML renderer SSRF** (new in 1.4): free-text parameters (titles, comments, addresses, invoice notes — not numbers, booleans or ids) receive `"'><img src>`, `<link href>`, `<iframe src>` and a Markdown image, each pointing at its own Collaborator host. This catches **PDF generators, headless browsers, link previews and HTML e-mail** that fetch resources server-side; the issue explains how to read internal URLs and files through the renderer.
-- **Reports & saved results** (new in 1.3): *Export report…* (HTML / Markdown with evidence) and results that survive a Burp restart.
+- **Step 0, proof first**: a Collaborator payload must produce an interaction (**CONFIRMED-OUTBOUND**); otherwise the assessment stops as **UNVERIFIABLE** and nothing else is sent.
+- **Response oracle**: three baselines (the confirmed Collaborator URL, a closed port on the same external host, an `.invalid` host) teach SSRF-Pivot the application's own success / refused / unresolvable / filtered responses (status, body similarity with the echoed target removed, timing). Applications that answer the same way for success and failure are reported as **blind** instead of guessed.
+- **Reachability map** over a short, editable target list: **REACHABLE** (reproduced once before it is reported), **CLOSED**, **FILTERED** (application filter or network timeout, told apart), **UNKNOWN**.
+- **Filter consistency**: refused addresses are retried in six equivalent IPv4 notations (and through your redirector, if set); a spelling that gets through is an **inconsistent filter**, and the working spelling is applied to the other refused targets of that address.
+- **Precise issues**: High when an internal or metadata target is REACHABLE (CERTAIN when the response carries a service signature such as Redis or metadata credentials), Medium for an inconsistent filter, Info for the map itself.
+- **Query, form and JSON parameters**: URL-like values in the query string, an `application/x-www-form-urlencoded` body or a JSON body (top-level or nested string values) are offered; the request is replayed with its own method and body, only that value replaced (JSON stays valid, Content-Length is recomputed).
+- **Safe by design**: explicit context-menu action only; the targets the application is made to fetch are plain `http(s)` GET URLs (no bodies, no gopher/dict/file sent to internal services); request budget and delay; scope-respecting. Each probe resends the original request once, so use it on idempotent fetch endpoints (previews, imports, webhook tests).
+- Results table with all evidence per row (probe, baselines, refused original), HTML / Markdown report export, results saved in the project.
 
 ## Compared with similar extensions
 
-Collaborator Everywhere adds Collaborator payloads to headers. SSRF Hunter targets SSRF itself:
+Collaborator Everywhere, SSRF-King, the old SSRF Hunter and Burp Scanner's own SSRF checks **detect** that a server makes an outbound request (an out-of-band interaction) or spray payloads across all requests. None of them answers the questions that follow a confirmed SSRF and decide its severity:
 
-- **Parameter-aware payloads**: only URL-like values are replaced, in the same shape as the original (full URL, bare host, `//host`, encoded).
-- **Per-payload correlation** — every interaction tells you which request and parameter triggered it, even when it arrives late.
-- **In-band checks without Collaborator**: cloud metadata, internal services, `gopher://` / `dict://` protocol smuggling and deny-list bypass spellings.
-- **HTML renderer SSRF**: HTML payloads in free-text parameters catch PDF generators and headless browsers.
+- **What can the server reach?** SSRF-Pivot builds a per-target reachability map (REACHABLE / CLOSED / FILTERED / UNKNOWN) with the evidence for each verdict.
+- **How does this application report a fetch?** It learns the application's own success / refused / unresolvable / filtered responses from baselines instead of matching fixed error strings, and refuses to guess when the application is blind.
+- **Is the URL filter sound?** It tests equivalent notations of every refused address (and redirects through your own redirector) and reports an inconsistent filter only when a spelling of the same address gets through.
+
+SSRF-Pivot does no bulk discovery or blind spraying; it is meant to be run on the one parameter you are writing up.
 
 ## How it works
 
-Every payload host is `<unique-id>.<collaborator-domain>`. The poller fetches interactions for all pending ids and upgrades
-a finding from DNS (level 1) to HTTP (level 2) when a later interaction arrives, so each sink is reported once at its highest level.
+1. **Step 0** — the parameter is set to `http://<collaborator>/`; SSRF-Pivot polls Collaborator (on a worker thread) for up to *Collaborator wait* seconds.
+2. **Step 1** — baselines: the confirmed fetch (success), `http://<collaborator>:1/` (closed port), `http://<random>.invalid/` (unresolvable). A baseline that itself looks like a policy refusal becomes a filter signature.
+3. **Step 2** — every target is probed and classified against the baselines:
+
+| Verdict | Meaning |
+|---|---|
+| **REACHABLE** | Same response as the successful fetch, or a 2xx unlike every error baseline; reproduced on a repeat. |
+| **CLOSED** | Same response as the closed-port baseline: the request left the application and the connection was refused. |
+| **FILTERED (app filter)** | The application refused the URL (403 or "not allowed"-style response, or the same response as an earlier refusal). |
+| **FILTERED** (timeout) | No answer within the learned timeout: dropped on the network. |
+| **UNKNOWN** | Unresolvable-host response, an unrecognised error, or a blind oracle. |
+
+4. **Step 3** — for each address refused by the application filter, equivalent notations are tried until one passes (**FILTER BYPASS**) or all are refused (**FILTER CONSISTENT**).
 
 ## Installation
 
 ### Prebuilt JAR (recommended)
 
-1. Download **`SSRF-Hunter.jar`** from the [latest release](https://github.com/BegdeBekir/SSRF-Hunter/releases/latest).
+1. Download **`SSRF-Pivot.jar`** from the [latest release](https://github.com/BegdeBekir/SSRF-Pivot/releases/latest).
 2. In Burp Suite open **Extensions → Installed → Add**.
 3. Set **Extension type** to **Java**, select the downloaded JAR and click **Next**.
-4. The extension loads without errors and a **SSRF Hunter** tab appears in Burp's main window.
+4. The extension loads without errors and a **SSRF-Pivot** tab appears in Burp's main window.
 
 ### Requirements
 
@@ -66,17 +77,21 @@ a finding from DNS (level 1) to HTTP (level 2) when a later interaction arrives,
 
 ## Usage
 
-- Right-click a request → **SSRF Hunter: inject into URL-like parameters** / **ALL parameters** / **headers** / **inject HTML into text parameters (PDF / headless-browser renderers)**.
-- Or run an active scan: parameters are tested per insertion point and headers once per host.
-- Watch the **Interactions** table — each row links the callback to the sent request.
+1. Find (or suspect) a server-side fetch parameter, e.g. `GET /preview?url=https://example.com/`, a form field `url=` or a JSON value `{"source":{"url":"https://example.com/"}}` (Burp Suite Professional is required: Step 0 uses Collaborator). Every probe resends that request once with only the value changed, so prefer idempotent fetch endpoints.
+2. Optionally edit the **Targets** list and add **Internal host names** you have seen (JavaScript, headers, error messages) in the **SSRF-Pivot** tab.
+3. Right-click the request → **SSRF-Pivot: assess this fetch parameter (name)** — `(name, form body)` / `(name, JSON body)` for body parameters (select the value in a message editor to pick it directly).
+4. Read the map in the SSRF-Pivot tab. Red rows are internal targets the server reached; orange rows are filter bypasses; green rows are addresses the filter refused in every spelling. Export the report for the write-up.
 
 ## Settings
 
-| Setting | Description |
-|---|---|
-| Custom OAST domain | Use your own interaction server instead of Collaborator (no automatic polling) |
-| Active scan: only URL-like parameters | Limit scanner noise to likely sinks |
-| HTML into text parameters | Renderer payloads for free-text parameters in the active scan (default on) |
+- **Targets** — http(s) URLs, one per line (default: loopback on 80 / 8080 / 6379 / 9200, `169.254.169.254`, `10.0.0.1`, `172.16.0.1`, `192.168.0.1`, `192.168.1.1`). **Default targets** restores the list.
+- **Internal host names** — extra targets (`http://name/`), also treated as internal for severity.
+- **Collaborator wait (s)** — how long Step 0 polls for the interaction (default 10).
+- **Delay between requests (ms)** (default 100) and **Request budget per assessment** (default 150).
+- **Redirector template** — optional URL of a redirector you control, with `{target}` for the URL-encoded target; used only for refused addresses.
+- **Only assess in-scope requests** (default on), **Report findings as Burp issues** (default on).
+
+Requires Burp Suite Professional (Collaborator and scanner issues). In Community the assessment stops at Step 0 with UNVERIFIABLE.
 
 Settings are stored with Burp's extension preferences and survive restarts.
 
@@ -84,11 +99,10 @@ Settings are stored with Burp's extension preferences and survive restarts.
 
 | Issue | Severity |
 |---|---|
-| Server-side request forgery (out-of-band, *where*) | High |
-| External service interaction (DNS, *where*) | Medium |
-| Open redirect (*param*) | Low |
-| Server-side request forgery (in-band: …) | High |
-| Server-side request forgery via HTML renderer (*param*) | High (HTTP) / Medium (DNS) |
+| SSRF reaches the instance-metadata service | High |
+| SSRF reaches an internal service | High |
+| SSRF URL filter is inconsistent | Medium |
+| SSRF reachability map | Information |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -96,10 +110,8 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| SSRF Hunter tab and context-menu actions | ✅ | ✅ |
-| Active scan check (Collaborator, in-band and renderer payloads per insertion point) | ✅ | — |
+| SSRF-Pivot tab and context-menu actions | ✅ | ✅ |
 | Issues in the Dashboard / Target tab | ✅ | — |
-| Burp Collaborator payloads | ✅ | custom OAST domain |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
@@ -114,11 +126,11 @@ Every results table has **Export report…** (an HTML or Markdown report with th
 ## Building from source
 
 Requires a JDK **17 or newer** (`javac`, `jar` on `PATH`). Nothing else: the build script downloads the Montoya API from Maven Central,
-compiles, runs the self-tests and writes `build/SSRF-Hunter.jar`.
+compiles, runs the self-tests and writes `build/SSRF-Pivot.jar`.
 
 ```bash
-git clone https://github.com/BegdeBekir/SSRF-Hunter.git
-cd SSRF-Hunter
+git clone https://github.com/BegdeBekir/SSRF-Pivot.git
+cd SSRF-Pivot
 ./build.sh          # Linux, macOS, Git Bash
 ```
 
@@ -132,20 +144,20 @@ The repository is a standard Maven project (`pom.xml`), so it opens directly in 
 *File → Open →* select the cloned folder. The Montoya API is a `provided` dependency — compiled against, never bundled.
 
 ```bash
-mvn package         # compiles, runs the self-tests, writes target/SSRF-Hunter.jar
+mvn package         # compiles, runs the self-tests, writes target/SSRF-Pivot.jar
 mvn package -DskipTests
 ```
 
-The Java package is `io.github.begdebekir.burp.ssrfhunter` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
+The Java package is `io.github.begdebekir.burp.ssrfpivot` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
 other extensions loaded in the same Burp instance.
 
 The detection logic lives in plain Java classes that are covered by `src/test/java/.../SelfTest.java`; the same tests run in
-[GitHub Actions](https://github.com/BegdeBekir/SSRF-Hunter/actions) on every push.
+[GitHub Actions](https://github.com/BegdeBekir/SSRF-Pivot/actions) on every push.
 
 ### Project layout
 
 ```
-src/main/java/io/github/begdebekir/burp/ssrfhunter/    extension + detection logic
+src/main/java/io/github/begdebekir/burp/ssrfpivot/    extension + detection logic
 src/main/java/io/github/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
 src/test/java/                               dependency-free self-tests
 pom.xml                                      Maven build (IDE import, `mvn package`)
@@ -156,21 +168,21 @@ build.sh / build.ps1                         one-command build without Maven
 
 | Extension | What it does |
 |---|---|
-| [AuthGuard](https://github.com/BegdeBekir/AuthGuard) | Autorize-style IDOR / broken access control detection |
-| [JWT-Forge](https://github.com/BegdeBekir/JWT-Forge) | JWT editor, cracker and automatic JWT attack scanner |
-| [OAuth-Auditor](https://github.com/BegdeBekir/OAuth-Auditor) | OAuth 2.0 / OIDC misconfiguration and redirect_uri bypass tester |
-| [ForbiddenBreaker](https://github.com/BegdeBekir/ForbiddenBreaker) | 401 / 403 access-restriction bypass tester |
-| [ReflectScope](https://github.com/BegdeBekir/ReflectScope) | Context-aware reflected input & XSS surface mapper |
+| [WriteProof](https://github.com/BegdeBekir/WriteProof) | Verify broken access control on writes (POST/PUT/PATCH/DELETE) by reading the resource back |
+| [SessionLifecycle](https://github.com/BegdeBekir/SessionLifecycle) | Verify sessions/tokens die on logout, password change, expiry, fixation and refresh reuse |
+| [ScopeMatrix](https://github.com/BegdeBekir/ScopeMatrix) | Test if an API enforces OAuth token scope, audience, client and expiry (token × endpoint) |
+| [ForbiddenMapper](https://github.com/BegdeBekir/ForbiddenMapper) | Map the content behind a 401/403 and find children where access control is not enforced |
+| [InputTrail](https://github.com/BegdeBekir/InputTrail) | Map where an input resurfaces across the app: stored XSS and CSV injection sinks |
 | [TemplateTrap](https://github.com/BegdeBekir/TemplateTrap) | SSTI detection and template-engine fingerprinting |
-| **SSRF-Hunter** (this one) | Out-of-band SSRF & open-redirect detection with Collaborator |
-| [ParamPhantom](https://github.com/BegdeBekir/ParamPhantom) | Hidden parameter discovery & mass assignment |
-| [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
-| [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
-| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| [GraphQL-Auditor](https://github.com/BegdeBekir/GraphQL-Auditor) | GraphQL security testing & schema explorer |
-| [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
+| **SSRF-Pivot** (this one) | Map what a confirmed SSRF can reach and test whether its URL filter is consistent |
+| [PropertyScope](https://github.com/BegdeBekir/PropertyScope) | Find over-exposed and mass-assignable JSON object properties (OWASP API3:2023) |
+| [ResetPoison](https://github.com/BegdeBekir/ResetPoison) | Prove password-reset link poisoning with Burp Collaborator, one host input at a time |
+| [CacheKey-Mapper](https://github.com/BegdeBekir/CacheKey-Mapper) | Map what a web cache keys on: params, query, path case, slash, Host port, headers, TTL |
+| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Find race candidates, confirm races by state read-back, test attempt-limit bypass races |
+| [GraphQL-AccessMatrix](https://github.com/BegdeBekir/GraphQL-AccessMatrix) | Role-based access-control matrix for GraphQL operations, fields and Relay objects |
+| [ChunkHunter](https://github.com/BegdeBekir/ChunkHunter) | Find and read the SPA JavaScript chunks your browser never loaded (webpack, Vite, Next.js) |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
-| [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |
+| [UploadExposure](https://github.com/BegdeBekir/UploadExposure) | Audit stored uploads: access control, predictable names, headers, EXIF, signed URLs |
 
 ## Legal disclaimer
 

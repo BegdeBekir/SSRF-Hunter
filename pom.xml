@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/SSRF-Hunter.jar -->
+<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/SSRF-Pivot.jar -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>io.github.begdebekir</groupId>
-    <artifactId>ssrf-hunter</artifactId>
-    <version>1.4.0</version>
+    <artifactId>ssrf-pivot</artifactId>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
-    <name>SSRF-Hunter</name>
-    <description>Out-of-band SSRF and open-redirect detection with Collaborator</description>
-    <url>https://github.com/BegdeBekir/SSRF-Hunter</url>
+    <name>SSRF-Pivot</name>
+    <description>Map what a confirmed SSRF can reach and test whether its URL filter is consistent</description>
+    <url>https://github.com/BegdeBekir/SSRF-Pivot</url>
 
     <licenses>
         <license>
@@ -38,7 +38,7 @@
     </dependencies>
 
     <build>
-        <finalName>SSRF-Hunter</finalName>
+        <finalName>SSRF-Pivot</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -65,7 +65,7 @@
                                 <argument>-Djava.awt.headless=true</argument>
                                 <argument>-classpath</argument>
                                 <classpath/>
-                                <argument>io.github.begdebekir.burp.ssrfhunter.SelfTest</argument>
+                                <argument>io.github.begdebekir.burp.ssrfpivot.SelfTest</argument>
                             </arguments>
                         </configuration>
                     </execution>

@@ -1,11 +1,11 @@
-# Builds SSRF-Hunter.jar on Windows: downloads the Burp Montoya API (compile-only), compiles, runs the self-tests and packages the extension.
+# Builds SSRF-Pivot.jar on Windows: downloads the Burp Montoya API (compile-only), compiles, runs the self-tests and packages the extension.
 # Usage: .\build.ps1            (.\build.ps1 -SkipTests to skip the tests)
 param([switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-$Name = 'SSRF-Hunter'
-$TestClass = 'io.github.begdebekir.burp.ssrfhunter.SelfTest'
+$Name = 'SSRF-Pivot'
+$TestClass = 'io.github.begdebekir.burp.ssrfpivot.SelfTest'
 $ApiVersion = '2026.7'
 $ApiJar = "lib/montoya-api-$ApiVersion.jar"
 $ApiUrl = "https://repo1.maven.org/maven2/net/portswigger/burp/extensions/montoya-api/$ApiVersion/montoya-api-$ApiVersion.jar"
